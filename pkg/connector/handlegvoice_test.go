@@ -107,6 +107,14 @@ func TestMakeMessageIDNamespacesMergedThreadMessages(t *testing.T) {
 	require.Equal(t, networkid.MessageID("call-thread\nmsg-1"), makeMessageID("call-thread", "text-thread", msg))
 }
 
+func TestMessageSourceThreadID(t *testing.T) {
+	namespacedID := makeMessageID("call-thread", "text-thread", &gvproto.Message{ID: "item-2"})
+	require.Equal(t, "call-thread", messageSourceThreadID(namespacedID, "text-thread"))
+
+	unnamespacedID := makeMessageID("t.123", "t.123", &gvproto.Message{ID: "item-1"})
+	require.Equal(t, "t.123", messageSourceThreadID(unnamespacedID, "t.123"))
+}
+
 func TestThreadCursorRoundTrip(t *testing.T) {
 	cursor := encodeThreadCursor("call-thread", "next-page")
 	threadID, token := decodeThreadCursor("text-thread", cursor)

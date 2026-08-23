@@ -253,6 +253,17 @@ func makeMessageID(sourceThreadID string, portalID networkid.PortalID, msg *gvpr
 	return networkid.MessageID(sourceThreadID + threadCursorSeparator + msg.ID)
 }
 
+// messageSourceThreadID returns the Google Voice thread a stored message came
+// from: the namespace makeMessageID added, or the portal's own thread when the
+// ID isn't namespaced.
+func messageSourceThreadID(id networkid.MessageID, portalID networkid.PortalID) string {
+	threadID, _, ok := strings.Cut(string(id), threadCursorSeparator)
+	if !ok {
+		return string(portalID)
+	}
+	return threadID
+}
+
 func messageMatchesAnchor(sourceThreadID string, portalID networkid.PortalID, msg *gvproto.Message, anchor *database.Message) bool {
 	if anchor == nil {
 		return false
@@ -324,6 +335,52 @@ func (gc *GVClient) fetchNewMessages(ctx context.Context) {
 				TransactionID:      txnID,
 			})
 		}
+		gc.queueDeletedMessages(ctx, thread, portalKey)
+	}
+}
+
+// queueDeletedMessages redacts messages that the bridge has stored for a thread
+// but Google Voice no longer lists. Google Voice sends no deletion event, so a
+// message vanishing from the thread listing is the only signal. Only the
+// timestamp range the listing covers is checked, and only messages that came
+// from this thread, so older messages and messages merged in from a different
+// thread are never touched.
+func (gc *GVClient) queueDeletedMessages(ctx context.Context, thread *gvproto.Thread, portalKey networkid.PortalKey) {
+	live := make(map[networkid.MessageID]struct{}, len(thread.Messages))
+	oldest, newest := thread.Messages[0].Timestamp, thread.Messages[0].Timestamp
+	for _, msg := range thread.Messages {
+		live[makeMessageID(thread.ID, portalKey.ID, msg)] = struct{}{}
+		oldest = min(oldest, msg.Timestamp)
+		newest = max(newest, msg.Timestamp)
+	}
+	// The query's lower bound is exclusive (message.go: timestamp>$4 AND timestamp<=$5)
+	// and Google Voice timestamps have millisecond precision.
+	stored, err := gc.Main.Bridge.DB.Message.GetMessagesBetweenTimeQuery(ctx, portalKey, time.UnixMilli(oldest-1), time.UnixMilli(newest))
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Str("thread_id", thread.ID).Msg("Failed to check for deleted messages")
+		return
+	}
+	queued := make(map[networkid.MessageID]struct{})
+	for _, part := range stored {
+		if _, ok := live[part.ID]; ok {
+			continue
+		} else if _, ok = queued[part.ID]; ok {
+			continue
+		} else if messageSourceThreadID(part.ID, portalKey.ID) != thread.ID {
+			continue
+		}
+		queued[part.ID] = struct{}{}
+		gc.Main.Bridge.QueueRemoteEvent(gc.UserLogin, &simplevent.MessageRemove{
+			EventMeta: simplevent.EventMeta{
+				Type:      bridgev2.RemoteEventMessageRemove,
+				PortalKey: portalKey,
+				Timestamp: time.Now(),
+				LogContext: func(c zerolog.Context) zerolog.Context {
+					return c.Str("thread_id", thread.ID).Str("deleted_message_id", string(part.ID))
+				},
+			},
+			TargetMessage: part.ID,
+		})
 	}
 }
 
