@@ -253,6 +253,16 @@ func makeMessageID(sourceThreadID string, portalID networkid.PortalID, msg *gvpr
 	return networkid.MessageID(sourceThreadID + threadCursorSeparator + msg.ID)
 }
 
+// parseMessageID returns the Google Voice thread item ID from a bridge message
+// ID, dropping the source thread namespace added by makeMessageID.
+func parseMessageID(id networkid.MessageID) string {
+	_, itemID, ok := strings.Cut(string(id), threadCursorSeparator)
+	if !ok {
+		return string(id)
+	}
+	return itemID
+}
+
 func messageMatchesAnchor(sourceThreadID string, portalID networkid.PortalID, msg *gvproto.Message, anchor *database.Message) bool {
 	if anchor == nil {
 		return false

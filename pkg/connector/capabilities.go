@@ -33,11 +33,11 @@ func (gv *GVConnector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities {
 }
 
 func (gv *GVConnector) GetBridgeInfoVersion() (info, caps int) {
-	return 1, 3
+	return 1, 4
 }
 
 var roomCaps = &event.RoomFeatures{
-	ID:            "fi.mau.gvoice.capabilities.2026_06_04",
+	ID:            "fi.mau.gvoice.capabilities.2026_08_01",
 	MaxTextLength: 160,
 	File: map[event.MessageType]*event.FileFeatures{
 		event.MsgImage: {
@@ -62,6 +62,7 @@ var roomCaps = &event.RoomFeatures{
 		},
 	},
 	DeleteChat: true,
+	Delete:     event.CapLevelFullySupported,
 }
 
 func (gc *GVClient) GetCapabilities(ctx context.Context, portal *bridgev2.Portal) *event.RoomFeatures {

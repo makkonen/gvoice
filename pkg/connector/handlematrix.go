@@ -35,6 +35,7 @@ import (
 var (
 	_ bridgev2.ReadReceiptHandlingNetworkAPI = (*GVClient)(nil)
 	_ bridgev2.DeleteChatHandlingNetworkAPI  = (*GVClient)(nil)
+	_ bridgev2.RedactionHandlingNetworkAPI   = (*GVClient)(nil)
 )
 
 func (gc *GVClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMessage) (message *bridgev2.MatrixMessageResponse, err error) {
@@ -101,20 +102,10 @@ func (gc *GVClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 	resp, err := gc.Client.SendMessage(ctx, req)
 	if err != nil {
 		var respErr *libgv.ResponseError
-		if errors.As(err, &respErr) {
-			var status int
-			if respErr.Resp != nil {
-				status = respErr.Resp.StatusCode
-			}
-			if status == 429 {
-				err = fmt.Errorf("%w (electron status: %s)", err, electronStatus)
-			}
-			err = bridgev2.WrapErrorInStatus(err).
-				WithIsCertain(status >= 400 && status < 500).
-				WithSendNotice(true).
-				WithErrorAsMessage()
+		if errors.As(err, &respErr) && respErr.Resp != nil && respErr.Resp.StatusCode == 429 {
+			err = fmt.Errorf("%w (electron status: %s)", err, electronStatus)
 		}
-		return nil, err
+		return nil, wrapGVResponseError(err)
 	}
 	return &bridgev2.MatrixMessageResponse{
 		DB: &database.Message{
@@ -122,6 +113,23 @@ func (gc *GVClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 			Timestamp: time.UnixMilli(resp.TimestampMS),
 		},
 	}, nil
+}
+
+// wrapGVResponseError turns a Google Voice HTTP error into a bridge message
+// status so the user gets a notice instead of a silent failure.
+func wrapGVResponseError(err error) error {
+	var respErr *libgv.ResponseError
+	if !errors.As(err, &respErr) {
+		return err
+	}
+	var status int
+	if respErr.Resp != nil {
+		status = respErr.Resp.StatusCode
+	}
+	return bridgev2.WrapErrorInStatus(err).
+		WithIsCertain(status >= 400 && status < 500).
+		WithSendNotice(true).
+		WithErrorAsMessage()
 }
 
 func (gc *GVClient) HandleMatrixReadReceipt(ctx context.Context, msg *bridgev2.MatrixReadReceipt) error {
@@ -142,4 +150,12 @@ func (gc *GVClient) HandleMatrixReadReceipt(ctx context.Context, msg *bridgev2.M
 func (gc *GVClient) HandleMatrixDeleteChat(ctx context.Context, chat *bridgev2.MatrixDeleteChat) error {
 	_, err := gc.Client.DeleteThread(ctx, string(chat.Portal.ID))
 	return err
+}
+
+func (gc *GVClient) HandleMatrixMessageRemove(ctx context.Context, msg *bridgev2.MatrixMessageRemove) error {
+	err := gc.Client.DeleteThreadItem(ctx, parseMessageID(msg.TargetMessage.ID))
+	if err != nil {
+		return wrapGVResponseError(err)
+	}
+	return nil
 }

@@ -18,6 +18,7 @@ package libgv
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -154,6 +155,24 @@ func (c *Client) DeleteThread(ctx context.Context, threadID string) (*gvproto.Re
 			ThreadID: threadID,
 		}),
 	)
+}
+
+// DeleteThreadItem deletes a single message from the account. The body is the
+// pblite form of a message with one string field (the thread item ID), built by
+// hand because the endpoint has no generated proto: regenerating gvproto needs
+// protoc (see gvproto/build.sh), which isn't part of the normal build.
+func (c *Client) DeleteThreadItem(ctx context.Context, threadItemID string) error {
+	body, err := json.Marshal([]string{threadItemID})
+	if err != nil {
+		return err
+	}
+	resp, err := c.MakeRequest(ctx, http.MethodPost, EndpointDeleteThreadItem, nil, http.Header{
+		"Content-Type": {ContentTypePBLite},
+	}, body)
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
 }
 
 func (c *Client) DownloadAttachment(ctx context.Context, mediaID string) (data []byte, mime string, err error) {
